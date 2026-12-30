@@ -1,0 +1,929 @@
+(() => {
+  "use strict";
+
+  const PDFJS_VERSION = "3.11.174";
+  const DOCS = {
+    book: {
+      id: "book",
+      title: "토몰로지 경제학",
+      url: "pdf/tomology_economics.pdf",
+      filename: "tomology_economics.pdf",
+      defaultTotal: 309
+    },
+    solutions: {
+      id: "solutions",
+      title: "토몰로지 경제학 — 해설집",
+      url: "pdf/tomology_economics_solutions.pdf",
+      filename: "tomology_economics_solutions.pdf",
+      defaultTotal: 18
+    }
+  };
+
+  const STORAGE_KEY = "tomology_ebook_state_v1";
+  const SPREAD_MIN_WIDTH = 900;
+
+  const state = {
+    docId: "book",
+    page: 1,
+    totalPages: DOCS.book.defaultTotal,
+    viewMode: "single", // "single" | "spread"
+    theme: "paper", // "paper" | "sepia" | "night"
+    zoom: 1, // 1 = fit to viewport
+    isFit: true,
+    toc: { book: [], solutions: [] },
+    bookmarks: { book: [], solutions: [] },
+    lastPage: { book: 1, solutions: 1 },
+    pdfDoc: null,
+    pdfCache: new Map(),
+    renderTasks: [],
+    renderSeq: 0,
+    searchAbort: null,
+    drawerOpen: false,
+    activeTab: "toc"
+  };
+
+  const els = {
+    drawer: document.getElementById("drawer"),
+    drawerBackdrop: document.getElementById("drawerBackdrop"),
+    drawerToggleBtn: document.getElementById("drawerToggleBtn"),
+    drawerCloseBtn: document.getElementById("drawerCloseBtn"),
+    drawerTabs: Array.from(document.querySelectorAll(".drawer-tab")),
+    panelToc: document.getElementById("panelToc"),
+    panelBookmarks: document.getElementById("panelBookmarks"),
+    panelSearch: document.getElementById("panelSearch"),
+    tocList: document.getElementById("tocList"),
+    bookmarksList: document.getElementById("bookmarksList"),
+    searchForm: document.getElementById("searchForm"),
+    searchInput: document.getElementById("searchInput"),
+    searchStatus: document.getElementById("searchStatus"),
+    searchResults: document.getElementById("searchResults"),
+    docBookBtn: document.getElementById("docBookBtn"),
+    docSolutionsBtn: document.getElementById("docSolutionsBtn"),
+    modeSingleBtn: document.getElementById("modeSingleBtn"),
+    modeSpreadBtn: document.getElementById("modeSpreadBtn"),
+    zoomOutBtn: document.getElementById("zoomOutBtn"),
+    zoomResetBtn: document.getElementById("zoomResetBtn"),
+    zoomInBtn: document.getElementById("zoomInBtn"),
+    mobileZoomOutBtn: document.getElementById("mobileZoomOutBtn"),
+    mobileZoomResetBtn: document.getElementById("mobileZoomResetBtn"),
+    mobileZoomInBtn: document.getElementById("mobileZoomInBtn"),
+    bookmarkBtn: document.getElementById("bookmarkBtn"),
+    themePopoverBtn: document.getElementById("themePopoverBtn"),
+    settingsPopover: document.getElementById("settingsPopover"),
+    themeChips: Array.from(document.querySelectorAll("[data-theme-choice]")),
+    downloadBtn: document.getElementById("downloadBtn"),
+    mobileDownloadBtn: document.getElementById("mobileDownloadBtn"),
+    fullscreenBtn: document.getElementById("fullscreenBtn"),
+    headerChapter: document.getElementById("headerChapter"),
+    footerChapter: document.getElementById("footerChapter"),
+    stage: document.getElementById("stage"),
+    viewport: document.getElementById("viewport"),
+    loadingBanner: document.getElementById("loadingBanner"),
+    loadingText: document.getElementById("loadingText"),
+    errorBanner: document.getElementById("errorBanner"),
+    errorText: document.getElementById("errorText"),
+    retryBtn: document.getElementById("retryBtn"),
+    fallbackPdfLink: document.getElementById("fallbackPdfLink"),
+    bookSpread: document.getElementById("bookSpread"),
+    leftSheet: document.getElementById("leftSheet"),
+    rightSheet: document.getElementById("rightSheet"),
+    canvasLeft: document.getElementById("canvasLeft"),
+    canvasRight: document.getElementById("canvasRight"),
+    prevPageBtn: document.getElementById("prevPageBtn"),
+    nextPageBtn: document.getElementById("nextPageBtn"),
+    pageSlider: document.getElementById("pageSlider"),
+    pageJumpForm: document.getElementById("pageJumpForm"),
+    pageInput: document.getElementById("pageInput"),
+    pageTotal: document.getElementById("pageTotal"),
+    progressPercent: document.getElementById("progressPercent"),
+    toast: document.getElementById("toast")
+  };
+
+  let toastTimer = null;
+  function showToast(message) {
+    els.toast.textContent = message;
+    els.toast.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      els.toast.hidden = true;
+    }, 2000);
+  }
+
+  function loadPersistedState() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return;
+      const saved = JSON.parse(raw);
+      if (saved.theme && ["paper", "sepia", "night"].includes(saved.theme)) {
+        state.theme = saved.theme;
+      }
+      if (saved.viewMode && ["single", "spread"].includes(saved.viewMode)) {
+        state.viewMode = saved.viewMode;
+      }
+      if (saved.lastPage && typeof saved.lastPage === "object") {
+        if (Number.isInteger(saved.lastPage.book) && saved.lastPage.book >= 1) {
+          state.lastPage.book = saved.lastPage.book;
+        }
+        if (Number.isInteger(saved.lastPage.solutions) && saved.lastPage.solutions >= 1) {
+          state.lastPage.solutions = saved.lastPage.solutions;
+        }
+      }
+      if (saved.bookmarks && typeof saved.bookmarks === "object") {
+        if (Array.isArray(saved.bookmarks.book)) {
+          state.bookmarks.book = saved.bookmarks.book.filter((n) => Number.isInteger(n) && n >= 1);
+        }
+        if (Array.isArray(saved.bookmarks.solutions)) {
+          state.bookmarks.solutions = saved.bookmarks.solutions.filter((n) => Number.isInteger(n) && n >= 1);
+        }
+      }
+    } catch {
+      // Ignore malformed storage
+    }
+  }
+
+  function persistState() {
+    try {
+      state.lastPage[state.docId] = state.page;
+      localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({
+          theme: state.theme,
+          viewMode: state.viewMode,
+          lastPage: state.lastPage,
+          bookmarks: state.bookmarks
+        })
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+
+  function parseHash() {
+    const hash = window.location.hash.replace(/^#/, "").trim();
+    if (!hash) return null;
+    const match = hash.match(/^(book|solutions)\/(\d+)$/);
+    if (!match) return null;
+    return { docId: match[1], page: Math.max(1, parseInt(match[2], 10)) };
+  }
+
+  function updateHash() {
+    const nextHash = `#${state.docId}/${state.page}`;
+    if (window.location.hash !== nextHash) {
+      history.replaceState(null, "", nextHash);
+    }
+  }
+
+  function applyTheme(theme) {
+    state.theme = theme;
+    document.documentElement.setAttribute("data-theme", theme);
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute(
+        "content",
+        theme === "night" ? "#161514" : theme === "sepia" ? "#ece0cb" : "#f6f2ea"
+      );
+    }
+    els.themeChips.forEach((chip) => {
+      chip.setAttribute("aria-pressed", String(chip.dataset.themeChoice === theme));
+    });
+    persistState();
+  }
+
+  function isSpreadActive() {
+    return state.viewMode === "spread" && window.innerWidth >= SPREAD_MIN_WIDTH;
+  }
+
+  function getSpreadPages(targetPage) {
+    const clamped = Math.min(Math.max(1, targetPage), state.totalPages);
+    if (!isSpreadActive()) {
+      return [clamped];
+    }
+    if (clamped === 1) {
+      return [1];
+    }
+    const left = clamped % 2 === 0 ? clamped : clamped - 1;
+    const right = left + 1 <= state.totalPages ? left + 1 : null;
+    return right ? [left, right] : [left];
+  }
+
+  function getCurrentChapterEntry(docId, pageNum) {
+    const entries = state.toc[docId] || [];
+    let current = null;
+    for (const entry of entries) {
+      if (entry.page <= pageNum) {
+        current = entry;
+      } else {
+        break;
+      }
+    }
+    return current;
+  }
+
+  function updateChapterUI() {
+    const entry = getCurrentChapterEntry(state.docId, state.page);
+    const title = entry ? entry.title : state.docId === "book" ? "표지" : "해설집 표지";
+    els.headerChapter.textContent = title;
+    els.footerChapter.textContent = title;
+
+    const tocButtons = els.tocList.querySelectorAll(".toc-item");
+    tocButtons.forEach((btn) => {
+      const p = Number(btn.dataset.page);
+      const isCurrent = entry && p === entry.page;
+      btn.classList.toggle("is-active", Boolean(isCurrent));
+      if (isCurrent) {
+        btn.setAttribute("aria-current", "location");
+      } else {
+        btn.removeAttribute("aria-current");
+      }
+    });
+  }
+
+  function updateControlsUI() {
+    const pages = getSpreadPages(state.page);
+    const first = pages[0];
+    const last = pages[pages.length - 1];
+
+    els.docBookBtn.setAttribute("aria-pressed", String(state.docId === "book"));
+    els.docSolutionsBtn.setAttribute("aria-pressed", String(state.docId === "solutions"));
+    els.modeSingleBtn.setAttribute("aria-pressed", String(state.viewMode === "single"));
+    els.modeSpreadBtn.setAttribute("aria-pressed", String(state.viewMode === "spread"));
+
+    els.zoomResetBtn.textContent = state.isFit ? "맞춤" : `${Math.round(state.zoom * 100)}%`;
+
+    els.pageSlider.max = String(state.totalPages);
+    els.pageSlider.value = String(first);
+    els.pageInput.max = String(state.totalPages);
+    els.pageInput.value = String(first);
+    els.pageTotal.textContent = `/ ${state.totalPages}`;
+
+    const pct = state.totalPages > 1 ? Math.round(((last - 1) / (state.totalPages - 1)) * 100) : 100;
+    els.progressPercent.textContent = `${pct}%`;
+
+    els.prevPageBtn.disabled = first <= 1;
+    els.nextPageBtn.disabled = last >= state.totalPages;
+
+    const doc = DOCS[state.docId];
+    els.downloadBtn.href = doc.url;
+    els.downloadBtn.download = doc.filename;
+    els.mobileDownloadBtn.href = doc.url;
+    els.mobileDownloadBtn.download = doc.filename;
+    els.fallbackPdfLink.href = doc.url;
+
+    const isBookmarked = state.bookmarks[state.docId].includes(state.page);
+    els.bookmarkBtn.setAttribute("aria-pressed", String(isBookmarked));
+    els.bookmarkBtn.setAttribute("aria-label", isBookmarked ? "책갈피 해제" : "현재 쪽 책갈피");
+
+    updateChapterUI();
+    updateHash();
+  }
+
+  function renderTocList() {
+    const entries = state.toc[state.docId] || [];
+    els.tocList.innerHTML = "";
+    if (!entries.length) {
+      const empty = document.createElement("p");
+      empty.className = "empty-state";
+      empty.textContent = "목차 정보를 불러오지 못했습니다.";
+      els.tocList.appendChild(empty);
+      return;
+    }
+
+    const frag = document.createDocumentFragment();
+    for (const entry of entries) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `toc-item ${entry.kind === "part" ? "is-part" : "is-chapter"}`;
+      btn.dataset.page = String(entry.page);
+
+      const titleSpan = document.createElement("span");
+      titleSpan.className = "toc-title";
+      titleSpan.textContent = entry.title;
+
+      const pageSpan = document.createElement("span");
+      pageSpan.className = "toc-page";
+      pageSpan.textContent = entry.label || String(entry.page);
+
+      btn.append(titleSpan, pageSpan);
+      btn.addEventListener("click", () => {
+        goToPage(entry.page);
+        closeDrawer();
+      });
+      frag.appendChild(btn);
+    }
+    els.tocList.appendChild(frag);
+    updateChapterUI();
+  }
+
+  function renderBookmarksList() {
+    const list = state.bookmarks[state.docId] || [];
+    els.bookmarksList.innerHTML = "";
+    if (!list.length) {
+      const empty = document.createElement("div");
+      empty.className = "empty-state";
+      empty.textContent = "저장된 책갈피가 없습니다. 상단 책갈피 버튼이나 B 키로 현재 쪽을 기록할 수 있습니다.";
+      els.bookmarksList.appendChild(empty);
+      return;
+    }
+
+    const sorted = [...list].sort((a, b) => a - b);
+    const frag = document.createDocumentFragment();
+    for (const pageNum of sorted) {
+      const entry = getCurrentChapterEntry(state.docId, pageNum);
+      const row = document.createElement("div");
+      row.className = "bookmark-row";
+
+      const jumpBtn = document.createElement("button");
+      jumpBtn.type = "button";
+      jumpBtn.className = "bookmark-jump";
+
+      const titleSpan = document.createElement("span");
+      titleSpan.className = "bookmark-title";
+      titleSpan.textContent = entry ? entry.title : `${pageNum}쪽`;
+
+      const metaSpan = document.createElement("span");
+      metaSpan.className = "bookmark-meta";
+      metaSpan.textContent = `PDF ${pageNum}쪽`;
+
+      jumpBtn.append(titleSpan, metaSpan);
+      jumpBtn.addEventListener("click", () => {
+        goToPage(pageNum);
+        closeDrawer();
+      });
+
+      const removeBtn = document.createElement("button");
+      removeBtn.type = "button";
+      removeBtn.className = "bookmark-remove";
+      removeBtn.textContent = "삭제";
+      removeBtn.setAttribute("aria-label", `${pageNum}쪽 책갈피 삭제`);
+      removeBtn.addEventListener("click", () => {
+        state.bookmarks[state.docId] = state.bookmarks[state.docId].filter((p) => p !== pageNum);
+        persistState();
+        renderBookmarksList();
+        updateControlsUI();
+      });
+
+      row.append(jumpBtn, removeBtn);
+      frag.appendChild(row);
+    }
+    els.bookmarksList.appendChild(frag);
+  }
+
+  function toggleBookmark() {
+    const list = state.bookmarks[state.docId];
+    const idx = list.indexOf(state.page);
+    if (idx >= 0) {
+      list.splice(idx, 1);
+      showToast(`${state.page}쪽 책갈피를 해제했습니다.`);
+    } else {
+      list.push(state.page);
+      showToast(`${state.page}쪽을 책갈피에 저장했습니다.`);
+    }
+    persistState();
+    renderBookmarksList();
+    updateControlsUI();
+  }
+
+  function cancelPendingRenders() {
+    for (const task of state.renderTasks) {
+      try {
+        task.cancel();
+      } catch {
+        // Ignore already finished task
+      }
+    }
+    state.renderTasks = [];
+  }
+
+  async function renderSingleCanvas(pageNum, canvas, scale) {
+    const pdfPage = await state.pdfDoc.getPage(pageNum);
+    const viewport = pdfPage.getViewport({ scale });
+    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+
+    canvas.width = Math.floor(viewport.width * dpr);
+    canvas.height = Math.floor(viewport.height * dpr);
+    canvas.style.width = `${Math.floor(viewport.width)}px`;
+    canvas.style.height = `${Math.floor(viewport.height)}px`;
+
+    const ctx = canvas.getContext("2d", { alpha: false });
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const task = pdfPage.render({ canvasContext: ctx, viewport });
+    state.renderTasks.push(task);
+    await task.promise;
+  }
+
+  async function renderCurrentView() {
+    if (!state.pdfDoc) return;
+
+    const seq = ++state.renderSeq;
+    cancelPendingRenders();
+
+    const pages = getSpreadPages(state.page);
+    const spreadMode = pages.length === 2;
+
+    try {
+      const firstPdfPage = await state.pdfDoc.getPage(pages[0]);
+      if (seq !== state.renderSeq) return;
+
+      const baseVp = firstPdfPage.getViewport({ scale: 1 });
+      const padX = window.innerWidth >= 768 ? 140 : 24;
+      const padY = window.innerWidth >= 768 ? 40 : 24;
+      const availW = Math.max(240, els.viewport.clientWidth - padX);
+      const availH = Math.max(240, els.viewport.clientHeight - padY);
+
+      const widthFactor = spreadMode ? 2 : 1;
+      const fitScale = Math.min(availW / (baseVp.width * widthFactor), availH / baseVp.height);
+      const effectiveScale = state.isFit ? fitScale : fitScale * state.zoom;
+
+      els.bookSpread.classList.toggle("is-spread", spreadMode);
+      els.rightSheet.hidden = !spreadMode;
+      els.bookSpread.hidden = false;
+      els.loadingBanner.hidden = true;
+      els.errorBanner.hidden = true;
+
+      if (spreadMode) {
+        await Promise.all([
+          renderSingleCanvas(pages[0], els.canvasLeft, effectiveScale),
+          renderSingleCanvas(pages[1], els.canvasRight, effectiveScale)
+        ]);
+      } else {
+        await renderSingleCanvas(pages[0], els.canvasLeft, effectiveScale);
+      }
+
+      if (seq !== state.renderSeq) return;
+
+      // Pre-warm next page in PDF.js internal cache
+      const nextPrefetch = pages[pages.length - 1] + 1;
+      if (nextPrefetch <= state.totalPages) {
+        state.pdfDoc.getPage(nextPrefetch).catch(() => {});
+      }
+    } catch (err) {
+      if (err && err.name === "RenderingCancelledException") {
+        return;
+      }
+      if (seq === state.renderSeq) {
+        showError("페이지를 렌더링하는 중 오류가 발생했습니다.");
+      }
+    }
+  }
+
+  function showLoading(message) {
+    els.loadingText.textContent = message;
+    els.loadingBanner.hidden = false;
+    els.errorBanner.hidden = true;
+    els.bookSpread.hidden = true;
+  }
+
+  function showError(message) {
+    els.errorText.textContent = message;
+    els.errorBanner.hidden = false;
+    els.loadingBanner.hidden = true;
+    els.bookSpread.hidden = true;
+  }
+
+  async function loadDocument(docId, targetPage) {
+    if (!window.pdfjsLib) {
+      showError("PDF 뷰어 엔진을 불러오지 못했습니다. 원본 PDF를 직접 열어 주세요.");
+      return;
+    }
+
+    if (state.searchAbort) {
+      state.searchAbort.aborted = true;
+    }
+
+    state.docId = docId;
+    const doc = DOCS[docId];
+    els.searchInput.value = "";
+    els.searchStatus.textContent = "";
+    els.searchResults.innerHTML = "";
+    renderTocList();
+    renderBookmarksList();
+
+    if (state.pdfCache.has(docId)) {
+      state.pdfDoc = state.pdfCache.get(docId);
+      state.totalPages = state.pdfDoc.numPages;
+      state.page = Math.min(Math.max(1, targetPage || state.lastPage[docId] || 1), state.totalPages);
+      updateControlsUI();
+      persistState();
+      await renderCurrentView();
+      return;
+    }
+
+    showLoading(`${doc.title} 불러오는 중...`);
+
+    try {
+      const loadingTask = window.pdfjsLib.getDocument({
+        url: doc.url,
+        cMapUrl: `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${PDFJS_VERSION}/cmaps/`,
+        cMapPacked: true
+      });
+      loadingTask.onProgress = (prog) => {
+        if (prog && prog.total > 0) {
+          const pct = Math.min(100, Math.round((prog.loaded / prog.total) * 100));
+          els.loadingText.textContent = `${doc.title} 불러오는 중... (${pct}%)`;
+        }
+      };
+
+      const pdf = await loadingTask.promise;
+      state.pdfCache.set(docId, pdf);
+
+      if (state.docId !== docId) return;
+
+      state.pdfDoc = pdf;
+      state.totalPages = pdf.numPages;
+      state.page = Math.min(Math.max(1, targetPage || state.lastPage[docId] || 1), state.totalPages);
+      updateControlsUI();
+      persistState();
+      await renderCurrentView();
+    } catch {
+      showError("PDF 문서를 불러오지 못했습니다. 아래 버튼으로 다시 시도하거나 원본 PDF를 직접 열어 주세요.");
+    }
+  }
+
+  function goToPage(pageNum) {
+    const clamped = Math.min(Math.max(1, pageNum), state.totalPages);
+    if (clamped === state.page && !els.bookSpread.hidden) return;
+    state.page = clamped;
+    els.viewport.scrollTo({ top: 0, left: 0 });
+    updateControlsUI();
+    persistState();
+    renderCurrentView();
+  }
+
+  function nextPage() {
+    const pages = getSpreadPages(state.page);
+    const next = pages[pages.length - 1] + 1;
+    if (next <= state.totalPages) {
+      goToPage(next);
+    }
+  }
+
+  function prevPage() {
+    const pages = getSpreadPages(state.page);
+    const prev = pages[0] - 1;
+    if (prev >= 1) {
+      goToPage(prev);
+    }
+  }
+
+  function setZoom(nextZoom, fit = false) {
+    state.isFit = fit;
+    state.zoom = fit ? 1 : Math.min(2.2, Math.max(0.6, Number(nextZoom.toFixed(2))));
+    updateControlsUI();
+    renderCurrentView();
+  }
+
+  function setViewMode(mode) {
+    state.viewMode = mode;
+    persistState();
+    updateControlsUI();
+    renderCurrentView();
+  }
+
+  function openDrawer(tab = "toc") {
+    state.drawerOpen = true;
+    setActiveTab(tab);
+    els.drawer.classList.add("is-open");
+    els.drawer.setAttribute("aria-hidden", "false");
+    els.drawerBackdrop.hidden = false;
+    els.drawerToggleBtn.setAttribute("aria-expanded", "true");
+    closeSettingsPopover();
+
+    if (tab === "toc") {
+      const activeItem = els.tocList.querySelector(".toc-item.is-active");
+      if (activeItem) {
+        activeItem.scrollIntoView({ block: "center" });
+      }
+    } else if (tab === "search") {
+      setTimeout(() => els.searchInput.focus(), 160);
+    }
+  }
+
+  function closeDrawer() {
+    state.drawerOpen = false;
+    els.drawer.classList.remove("is-open");
+    els.drawer.setAttribute("aria-hidden", "true");
+    els.drawerBackdrop.hidden = true;
+    els.drawerToggleBtn.setAttribute("aria-expanded", "false");
+  }
+
+  function setActiveTab(tab) {
+    state.activeTab = tab;
+    els.drawerTabs.forEach((btn) => {
+      btn.setAttribute("aria-selected", String(btn.dataset.tab === tab));
+    });
+    els.panelToc.hidden = tab !== "toc";
+    els.panelBookmarks.hidden = tab !== "bookmarks";
+    els.panelSearch.hidden = tab !== "search";
+  }
+
+  function toggleSettingsPopover() {
+    const isHidden = els.settingsPopover.hidden;
+    els.settingsPopover.hidden = !isHidden;
+    els.themePopoverBtn.setAttribute("aria-expanded", String(isHidden));
+  }
+
+  function closeSettingsPopover() {
+    els.settingsPopover.hidden = true;
+    els.themePopoverBtn.setAttribute("aria-expanded", "false");
+  }
+
+  function escapeHtml(str) {
+    return str
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll('"', "&quot;");
+  }
+
+  async function runSearch(rawQuery) {
+    const query = rawQuery.trim();
+    if (!query || !state.pdfDoc) return;
+
+    if (state.searchAbort) {
+      state.searchAbort.aborted = true;
+    }
+    const token = { aborted: false };
+    state.searchAbort = token;
+
+    els.searchResults.innerHTML = "";
+    els.searchStatus.textContent = "문서 전체를 검색하는 중입니다...";
+
+    const needle = query.toLowerCase();
+    let matchCount = 0;
+
+    for (let p = 1; p <= state.totalPages; p++) {
+      if (token.aborted) return;
+
+      if (p % 15 === 0 || p === state.totalPages) {
+        els.searchStatus.textContent = `검색 중... (${p} / ${state.totalPages}쪽, ${matchCount}건 일치)`;
+      }
+
+      try {
+        const page = await state.pdfDoc.getPage(p);
+        const textContent = await page.getTextContent();
+        if (token.aborted) return;
+
+        const fullText = textContent.items.map((item) => item.str).join(" ").replace(/\s+/g, " ");
+        const lower = fullText.toLowerCase();
+        const idx = lower.indexOf(needle);
+        if (idx >= 0) {
+          matchCount++;
+          const start = Math.max(0, idx - 34);
+          const end = Math.min(fullText.length, idx + query.length + 52);
+          const prefix = start > 0 ? "..." : "";
+          const suffix = end < fullText.length ? "..." : "";
+          const before = escapeHtml(fullText.slice(start, idx));
+          const hit = escapeHtml(fullText.slice(idx, idx + query.length));
+          const after = escapeHtml(fullText.slice(idx + query.length, end));
+
+          const chapter = getCurrentChapterEntry(state.docId, p);
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "search-result-item";
+          btn.innerHTML = `
+            <div class="search-result-head">
+              <span>${escapeHtml(chapter ? chapter.title : "본문")}</span>
+              <span>${p}쪽</span>
+            </div>
+            <div class="search-result-snippet">${prefix}${before}<mark>${hit}</mark>${after}${suffix}</div>
+          `;
+          btn.addEventListener("click", () => {
+            goToPage(p);
+            closeDrawer();
+          });
+          els.searchResults.appendChild(btn);
+
+          if (matchCount >= 80) {
+            els.searchStatus.textContent = `상위 ${matchCount}건까지 표시했습니다.`;
+            return;
+          }
+        }
+      } catch {
+        // Continue scanning remaining pages
+      }
+    }
+
+    if (!token.aborted) {
+      els.searchStatus.textContent =
+        matchCount > 0 ? `총 ${matchCount}쪽에서 "${query}" 일치 항목을 찾았습니다.` : `"${query}"와 일치하는 내용이 없습니다.`;
+    }
+  }
+
+  function bindEvents() {
+    els.drawerToggleBtn.addEventListener("click", () => {
+      if (state.drawerOpen) closeDrawer();
+      else openDrawer(state.activeTab);
+    });
+    els.drawerCloseBtn.addEventListener("click", closeDrawer);
+    els.drawerBackdrop.addEventListener("click", closeDrawer);
+
+    els.drawerTabs.forEach((btn) => {
+      btn.addEventListener("click", () => setActiveTab(btn.dataset.tab));
+    });
+
+    els.docBookBtn.addEventListener("click", () => {
+      if (state.docId !== "book") loadDocument("book", state.lastPage.book);
+    });
+    els.docSolutionsBtn.addEventListener("click", () => {
+      if (state.docId !== "solutions") loadDocument("solutions", state.lastPage.solutions);
+    });
+
+    els.modeSingleBtn.addEventListener("click", () => setViewMode("single"));
+    els.modeSpreadBtn.addEventListener("click", () => setViewMode("spread"));
+
+    els.zoomOutBtn.addEventListener("click", () => setZoom(state.zoom - 0.15, false));
+    els.zoomResetBtn.addEventListener("click", () => setZoom(1, true));
+    els.zoomInBtn.addEventListener("click", () => setZoom(state.zoom + 0.15, false));
+    els.mobileZoomOutBtn.addEventListener("click", () => setZoom(state.zoom - 0.15, false));
+    els.mobileZoomResetBtn.addEventListener("click", () => setZoom(1, true));
+    els.mobileZoomInBtn.addEventListener("click", () => setZoom(state.zoom + 0.15, false));
+
+    els.bookmarkBtn.addEventListener("click", toggleBookmark);
+
+    els.themePopoverBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      toggleSettingsPopover();
+    });
+
+    els.themeChips.forEach((chip) => {
+      chip.addEventListener("click", () => applyTheme(chip.dataset.themeChoice));
+    });
+
+    document.addEventListener("click", (e) => {
+      if (!els.settingsPopover.hidden && !els.settingsPopover.contains(e.target) && !els.themePopoverBtn.contains(e.target)) {
+        closeSettingsPopover();
+      }
+    });
+
+    els.fullscreenBtn.addEventListener("click", () => {
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen?.().catch(() => {});
+      } else {
+        document.exitFullscreen?.().catch(() => {});
+      }
+    });
+
+    document.addEventListener("fullscreenchange", () => {
+      els.fullscreenBtn.setAttribute("aria-pressed", String(Boolean(document.fullscreenElement)));
+      setTimeout(() => renderCurrentView(), 120);
+    });
+
+    els.prevPageBtn.addEventListener("click", prevPage);
+    els.nextPageBtn.addEventListener("click", nextPage);
+
+    els.pageSlider.addEventListener("input", (e) => {
+      const val = Number(e.target.value);
+      els.pageInput.value = String(val);
+    });
+    els.pageSlider.addEventListener("change", (e) => {
+      goToPage(Number(e.target.value));
+    });
+
+    els.pageJumpForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const val = parseInt(els.pageInput.value, 10);
+      if (!Number.isNaN(val)) {
+        goToPage(val);
+        els.pageInput.blur();
+      }
+    });
+
+    els.searchForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      runSearch(els.searchInput.value);
+    });
+
+    els.retryBtn.addEventListener("click", () => {
+      state.pdfCache.delete(state.docId);
+      loadDocument(state.docId, state.page);
+    });
+
+    // Keyboard shortcuts
+    document.addEventListener("keydown", (e) => {
+      const tag = document.activeElement?.tagName;
+      const isTyping = tag === "INPUT" || tag === "TEXTAREA";
+
+      if (e.key === "Escape") {
+        if (state.drawerOpen) closeDrawer();
+        if (!els.settingsPopover.hidden) closeSettingsPopover();
+        return;
+      }
+
+      if (isTyping) return;
+
+      if (e.key === "ArrowRight" || e.key === "PageDown") {
+        e.preventDefault();
+        nextPage();
+      } else if (e.key === "ArrowLeft" || e.key === "PageUp") {
+        e.preventDefault();
+        prevPage();
+      } else if (e.key === " ") {
+        e.preventDefault();
+        if (e.shiftKey) prevPage();
+        else nextPage();
+      } else if (e.key === "Home") {
+        e.preventDefault();
+        goToPage(1);
+      } else if (e.key === "End") {
+        e.preventDefault();
+        goToPage(state.totalPages);
+      } else if (e.key === "+" || e.key === "=") {
+        e.preventDefault();
+        setZoom(state.zoom + 0.15, false);
+      } else if (e.key === "-") {
+        e.preventDefault();
+        setZoom(state.zoom - 0.15, false);
+      } else if (e.key === "0") {
+        e.preventDefault();
+        setZoom(1, true);
+      } else if (e.key.toLowerCase() === "t") {
+        e.preventDefault();
+        if (state.drawerOpen && state.activeTab === "toc") closeDrawer();
+        else openDrawer("toc");
+      } else if (e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        toggleBookmark();
+      } else if (e.key === "/") {
+        e.preventDefault();
+        openDrawer("search");
+      } else if (e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        els.fullscreenBtn.click();
+      }
+    });
+
+    // Touch swipe navigation on mobile (when fitted)
+    let touchStartX = 0;
+    let touchStartY = 0;
+    els.viewport.addEventListener(
+      "touchstart",
+      (e) => {
+        if (e.touches.length !== 1) return;
+        touchStartX = e.touches[0].clientX;
+        touchStartY = e.touches[0].clientY;
+      },
+      { passive: true }
+    );
+    els.viewport.addEventListener(
+      "touchend",
+      (e) => {
+        if (!state.isFit || e.changedTouches.length !== 1) return;
+        const dx = e.changedTouches[0].clientX - touchStartX;
+        const dy = e.changedTouches[0].clientY - touchStartY;
+        if (Math.abs(dx) > 56 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+          if (dx < 0) nextPage();
+          else prevPage();
+        }
+      },
+      { passive: true }
+    );
+
+    // Resize debounce
+    let resizeTimer = null;
+    window.addEventListener("resize", () => {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => {
+        updateControlsUI();
+        renderCurrentView();
+      }, 150);
+    });
+
+    window.addEventListener("hashchange", () => {
+      const parsed = parseHash();
+      if (!parsed) return;
+      if (parsed.docId !== state.docId) {
+        loadDocument(parsed.docId, parsed.page);
+      } else if (parsed.page !== state.page) {
+        goToPage(parsed.page);
+      }
+    });
+  }
+
+  async function init() {
+    loadPersistedState();
+    applyTheme(state.theme);
+
+    if (window.pdfjsLib) {
+      window.pdfjsLib.GlobalWorkerOptions.workerSrc = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${PDFJS_VERSION}/pdf.worker.min.js`;
+    }
+
+    try {
+      const resp = await fetch("toc.json");
+      if (resp.ok) {
+        state.toc = await resp.json();
+      }
+    } catch {
+      // Proceed even if toc.json fails
+    }
+
+    bindEvents();
+
+    const fromHash = parseHash();
+    const initialDoc = fromHash ? fromHash.docId : "book";
+    const initialPage = fromHash ? fromHash.page : state.lastPage[initialDoc] || 1;
+    await loadDocument(initialDoc, initialPage);
+  }
+
+  init();
+})();

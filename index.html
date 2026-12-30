@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="paper">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>토몰로지 경제학 — 웹 전자책</title>
+  <meta name="description" content="분할과 합성이라는 두 규칙만으로 경제의 성장 상한, 병목 지대, 유동성 동결, 파산의 구조를 추적하는 《토몰로지 경제학》 웹 전자책 및 해설집.">
+  <meta name="theme-color" content="#f6f2ea">
+  <meta property="og:type" content="book">
+  <meta property="og:title" content="토몰로지 경제학 — 웹 전자책">
+  <meta property="og:description" content="분할과 합성의 대수적 구조로 경제의 필연을 추적하는 《토몰로지 경제학》 본문 및 해설집.">
+  <meta property="og:image" content="https://miyamoto-renya.github.io/tomology-economics/cover.png">
+  <meta property="og:url" content="https://miyamoto-renya.github.io/tomology-economics/">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600&family=Noto+Serif+KR:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app-shell" id="appShell">
+    <header class="topbar" role="banner">
+      <div class="topbar-group topbar-left">
+        <button type="button" class="icon-btn" id="drawerToggleBtn" aria-label="목차, 책갈피, 검색 열기" aria-controls="drawer" aria-expanded="false" title="목차 및 검색 (T)">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="4" y1="6" x2="20" y2="6"></line>
+            <line x1="4" y1="12" x2="20" y2="12"></line>
+            <line x1="4" y1="18" x2="14" y2="18"></line>
+          </svg>
+          <span class="btn-label-md">목차</span>
+        </button>
+
+        <div class="brand">
+          <span class="brand-title">토몰로지 경제학</span>
+          <span class="brand-chapter" id="headerChapter">표지</span>
+        </div>
+      </div>
+
+      <div class="topbar-group topbar-center">
+        <div class="segmented" role="group" aria-label="문서 선택">
+          <button type="button" class="seg-btn" id="docBookBtn" data-doc="book" aria-pressed="true">본문</button>
+          <button type="button" class="seg-btn" id="docSolutionsBtn" data-doc="solutions" aria-pressed="false">해설집</button>
+        </div>
+      </div>
+
+      <div class="topbar-group topbar-right">
+        <div class="segmented desktop-only" role="group" aria-label="보기 모드">
+          <button type="button" class="seg-btn" id="modeSingleBtn" data-mode="single" aria-pressed="true" title="단면 보기">단면</button>
+          <button type="button" class="seg-btn" id="modeSpreadBtn" data-mode="spread" aria-pressed="false" title="양면 펼침 보기">양면</button>
+        </div>
+
+        <div class="zoom-controls desktop-only" role="group" aria-label="확대 및 축소">
+          <button type="button" class="icon-btn icon-btn-sm" id="zoomOutBtn" aria-label="축소" title="축소 (-)">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+              <line x1="5" y1="12" x2="19" y2="12"></line>
+            </svg>
+          </button>
+          <button type="button" class="zoom-readout" id="zoomResetBtn" title="화면에 맞추기 (0)">맞춤</button>
+          <button type="button" class="icon-btn icon-btn-sm" id="zoomInBtn" aria-label="확대" title="확대 (+)">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+              <line x1="12" y1="5" x2="12" y2="19"></line>
+              <line x1="5" y1="12" x2="19" y2="12"></line>
+            </svg>
+          </button>
+        </div>
+
+        <button type="button" class="icon-btn" id="bookmarkBtn" aria-label="현재 쪽 책갈피" aria-pressed="false" title="책갈피 (B)">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path>
+          </svg>
+        </button>
+
+        <button type="button" class="icon-btn" id="themePopoverBtn" aria-label="읽기 테마 및 설정" aria-controls="settingsPopover" aria-expanded="false" title="테마 및 보기 설정">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2"></path>
+            <path d="M12 20v2"></path>
+            <path d="m4.93 4.93 1.41 1.41"></path>
+            <path d="m17.66 17.66 1.41 1.41"></path>
+            <path d="M2 12h2"></path>
+            <path d="M20 12h2"></path>
+            <path d="m6.34 17.66-1.41 1.41"></path>
+            <path d="m19.07 4.93-1.41 1.41"></path>
+          </svg>
+        </button>
+
+        <a class="icon-btn desktop-only" id="downloadBtn" href="pdf/tomology_economics.pdf" download aria-label="PDF 내려받기" title="현재 문서 PDF 내려받기">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="7 10 12 15 17 10"></polyline>
+            <line x1="12" y1="15" x2="12" y2="3"></line>
+          </svg>
+        </a>
+
+        <button type="button" class="icon-btn desktop-only" id="fullscreenBtn" aria-label="전체 화면" aria-pressed="false" title="전체 화면 (F)">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="15 3 21 3 21 9"></polyline>
+            <polyline points="9 21 3 21 3 15"></polyline>
+            <line x1="21" y1="3" x2="14" y2="10"></line>
+            <line x1="3" y1="21" x2="10" y2="14"></line>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="settings-popover" id="settingsPopover" hidden role="dialog" aria-label="읽기 환경 설정">
+      <div class="popover-section">
+        <div class="popover-label">종이 테마</div>
+        <div class="theme-grid" role="group" aria-label="테마 선택">
+          <button type="button" class="theme-chip" data-theme-choice="paper" aria-pressed="true">
+            <span class="swatch swatch-paper" aria-hidden="true"></span>
+            <span>종이</span>
+          </button>
+          <button type="button" class="theme-chip" data-theme-choice="sepia" aria-pressed="false">
+            <span class="swatch swatch-sepia" aria-hidden="true"></span>
+            <span>세피아</span>
+          </button>
+          <button type="button" class="theme-chip" data-theme-choice="night" aria-pressed="false">
+            <span class="swatch swatch-night" aria-hidden="true"></span>
+            <span>야간</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="popover-section mobile-only">
+        <div class="popover-label">확대 및 축소</div>
+        <div class="popover-row">
+          <button type="button" class="subtle-btn" id="mobileZoomOutBtn">축소</button>
+          <button type="button" class="subtle-btn" id="mobileZoomResetBtn">맞춤</button>
+          <button type="button" class="subtle-btn" id="mobileZoomInBtn">확대</button>
+        </div>
+      </div>
+
+      <div class="popover-section mobile-only">
+        <div class="popover-label">원본 파일</div>
+        <a class="subtle-btn subtle-btn-full" id="mobileDownloadBtn" href="pdf/tomology_economics.pdf" download>PDF 내려받기</a>
+      </div>
+
+      <div class="popover-section desktop-only">
+        <div class="popover-label">단축키</div>
+        <dl class="shortcut-list">
+          <div><dt>쪽 이동</dt><dd><kbd>←</kbd> <kbd>→</kbd> <kbd>Space</kbd></dd></div>
+          <div><dt>목차 / 검색</dt><dd><kbd>T</kbd> / <kbd>/</kbd></dd></div>
+          <div><dt>책갈피 / 확대</dt><dd><kbd>B</kbd> / <kbd>+</kbd> <kbd>-</kbd> <kbd>0</kbd></dd></div>
+          <div><dt>전체 화면</dt><dd><kbd>F</kbd></dd></div>
+        </dl>
+      </div>
+    </div>
+
+    <div class="drawer-backdrop" id="drawerBackdrop" hidden></div>
+    <aside class="drawer" id="drawer" aria-label="도서 탐색" aria-hidden="true">
+      <div class="drawer-header">
+        <div class="drawer-tabs" role="tablist" aria-label="탐색 탭">
+          <button type="button" class="drawer-tab" role="tab" id="tabToc" aria-controls="panelToc" aria-selected="true" data-tab="toc">목차</button>
+          <button type="button" class="drawer-tab" role="tab" id="tabBookmarks" aria-controls="panelBookmarks" aria-selected="false" data-tab="bookmarks">책갈피</button>
+          <button type="button" class="drawer-tab" role="tab" id="tabSearch" aria-controls="panelSearch" aria-selected="false" data-tab="search">검색</button>
+        </div>
+        <button type="button" class="icon-btn icon-btn-sm" id="drawerCloseBtn" aria-label="탐색 패널 닫기">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+
+      <div class="drawer-body">
+        <section class="drawer-panel" id="panelToc" role="tabpanel" aria-labelledby="tabToc">
+          <nav class="toc-list" id="tocList" aria-label="책 목차"></nav>
+        </section>
+
+        <section class="drawer-panel" id="panelBookmarks" role="tabpanel" aria-labelledby="tabBookmarks" hidden>
+          <div class="bookmarks-list" id="bookmarksList"></div>
+        </section>
+
+        <section class="drawer-panel" id="panelSearch" role="tabpanel" aria-labelledby="tabSearch" hidden>
+          <form class="search-form" id="searchForm" role="search">
+            <input type="search" class="search-input" id="searchInput" placeholder="본문 단어 검색 (예: 병목, 켈리, 공결합)" autocomplete="off" aria-label="본문 검색어">
+            <button type="submit" class="search-submit" id="searchSubmitBtn">찾기</button>
+          </form>
+          <div class="search-status" id="searchStatus" aria-live="polite"></div>
+          <div class="search-results" id="searchResults"></div>
+        </section>
+      </div>
+    </aside>
+
+    <main class="stage" id="stage" tabindex="-1" aria-label="전자책 본문">
+      <button type="button" class="nav-arrow nav-arrow-prev" id="prevPageBtn" aria-label="이전 쪽" title="이전 쪽 (←)">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="15 18 9 12 15 6"></polyline>
+        </svg>
+      </button>
+
+      <div class="viewport" id="viewport">
+        <div class="state-banner" id="loadingBanner" role="status" aria-live="polite">
+          <div class="spinner" aria-hidden="true"></div>
+          <p class="state-text" id="loadingText">도서를 불러오는 중입니다...</p>
+        </div>
+
+        <div class="state-banner state-error" id="errorBanner" hidden role="alert">
+          <p class="state-title">문서를 불러오지 못했습니다</p>
+          <p class="state-text" id="errorText">네트워크 상태를 확인하거나 원본 PDF를 직접 열어 주세요.</p>
+          <div class="error-actions">
+            <button type="button" class="subtle-btn" id="retryBtn">다시 시도</button>
+            <a class="subtle-btn" id="fallbackPdfLink" href="pdf/tomology_economics.pdf" target="_blank" rel="noopener">원본 PDF 열기</a>
+          </div>
+        </div>
+
+        <div class="book-spread" id="bookSpread" hidden>
+          <div class="page-sheet" id="leftSheet">
+            <canvas id="canvasLeft" class="page-canvas"></canvas>
+          </div>
+          <div class="spread-gutter" id="spreadGutter" aria-hidden="true"></div>
+          <div class="page-sheet" id="rightSheet" hidden>
+            <canvas id="canvasRight" class="page-canvas"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <button type="button" class="nav-arrow nav-arrow-next" id="nextPageBtn" aria-label="다음 쪽" title="다음 쪽 (→)">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="9 18 15 12 9 6"></polyline>
+        </svg>
+      </button>
+    </main>
+
+    <footer class="bottombar" role="contentinfo">
+      <div class="progress-wrap">
+        <input type="range" class="progress-slider" id="pageSlider" min="1" max="309" value="1" aria-label="독서 진행률 및 쪽 이동">
+      </div>
+      <div class="bottombar-meta">
+        <div class="meta-left">
+          <span class="meta-doc-chapter" id="footerChapter">표지</span>
+        </div>
+        <div class="meta-right">
+          <form class="page-jump-form" id="pageJumpForm">
+            <label for="pageInput" class="sr-only">쪽 번호 입력</label>
+            <input type="number" class="page-input" id="pageInput" min="1" max="309" value="1" inputmode="numeric">
+            <span class="page-total" id="pageTotal">/ 309</span>
+          </form>
+          <span class="meta-sep" aria-hidden="true">·</span>
+          <span class="meta-percent" id="progressPercent">0%</span>
+        </div>
+      </div>
+    </footer>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+  <script src="reader.js" defer></script>
+</body>
+</html>
