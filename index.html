@@ -13,7 +13,7 @@
   <meta property="og:url" content="https://miyamoto-renya.github.io/tomology-economics/">
   <meta name="twitter:card" content="summary_large_image">
   <style>[hidden]{display:none!important;}</style>
-  <link rel="stylesheet" href="styles.css?v=3">
+  <link rel="stylesheet" href="styles.css?v=4">
 </head>
 <body>
   <div class="app-shell" id="appShell">
@@ -43,8 +43,8 @@
 
       <div class="topbar-group topbar-right">
         <div class="segmented desktop-only" role="group" aria-label="보기 모드">
-          <button type="button" class="seg-btn" id="modeSingleBtn" data-mode="single" aria-pressed="true" title="단면 보기">단면</button>
-          <button type="button" class="seg-btn" id="modeSpreadBtn" data-mode="spread" aria-pressed="false" title="양면 보기">양면</button>
+          <button type="button" class="seg-btn" id="modeScrollBtn" data-mode="scroll" aria-pressed="false" title="세로 스크롤 보기">스크롤</button>
+          <button type="button" class="seg-btn" id="modeSpreadBtn" data-mode="spread" aria-pressed="true" title="양면 두 장 보기">양면</button>
         </div>
 
         <div class="zoom-controls desktop-only" role="group" aria-label="확대 및 축소">
@@ -208,6 +208,8 @@
             <canvas id="canvasRight" class="page-canvas"></canvas>
           </div>
         </div>
+
+        <div class="scroll-stack" id="scrollStack" hidden></div>
       </div>
 
       <button type="button" class="nav-arrow nav-arrow-next" id="nextPageBtn" aria-label="다음 쪽" title="다음 쪽 (→)">
@@ -241,6 +243,6 @@
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
-  <script src="reader.js?v=3" defer></script>
+  <script src="reader.js?v=4" defer></script>
 </body>
 </html>

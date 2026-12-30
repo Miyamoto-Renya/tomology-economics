@@ -729,6 +729,40 @@ input:focus-visible {
   -webkit-overflow-scrolling: touch;
 }
 
+.viewport.is-scroll-mode {
+  display: block;
+  padding: 12px 10px 28px;
+}
+
+.scroll-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  margin: 0 auto;
+}
+
+.scroll-page-slot {
+  background: var(--bg-sheet);
+  box-shadow: var(--sheet-shadow);
+  border: 1px solid var(--border-hairline);
+  position: relative;
+  overflow: hidden;
+  line-height: 0;
+  flex-shrink: 0;
+}
+
+.scroll-page-num {
+  position: absolute;
+  bottom: 8px;
+  right: 10px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-muted);
+  pointer-events: none;
+}
+
 .book-spread {
   display: flex;
   align-items: center;

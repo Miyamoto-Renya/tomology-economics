@@ -19,24 +19,32 @@
     }
   };
 
-  const STORAGE_KEY = "tomology_ebook_state_v1";
-  const SPREAD_MIN_WIDTH = 900;
+  const STORAGE_KEY = "tomology_ebook_state_v2";
+  const LANDSCAPE_MIN_WIDTH = 680;
+  const WIDE_MIN_WIDTH = 900;
 
   const state = {
     docId: "book",
-    page: 1,
+    page: 3,
     totalPages: DOCS.book.defaultTotal,
-    viewMode: "single", // "single" | "spread"
+    viewModeOverride: null, // null (auto) | "scroll" | "spread"
+    activeMode: "spread", // resolved: "scroll" | "spread"
     theme: "light", // "light" | "gray" | "dark"
-    zoom: 1, // 1 = fit to viewport
+    zoom: 1,
     isFit: true,
     toc: { book: [], solutions: [] },
     bookmarks: { book: [], solutions: [] },
     lastPage: { book: 3, solutions: 1 },
     pdfDoc: null,
     pdfCache: new Map(),
+    basePageRatio: 1.414,
+    basePageWidth: 595,
+    basePageHeight: 842,
     renderTasks: [],
     renderSeq: 0,
+    scrollObserver: null,
+    scrollRendered: new Map(), // pageNum -> { task, scale }
+    isProgrammaticScroll: false,
     searchAbort: null,
     drawerOpen: false,
     activeTab: "toc"
@@ -59,7 +67,7 @@
     searchResults: document.getElementById("searchResults"),
     docBookBtn: document.getElementById("docBookBtn"),
     docSolutionsBtn: document.getElementById("docSolutionsBtn"),
-    modeSingleBtn: document.getElementById("modeSingleBtn"),
+    modeScrollBtn: document.getElementById("modeScrollBtn"),
     modeSpreadBtn: document.getElementById("modeSpreadBtn"),
     zoomOutBtn: document.getElementById("zoomOutBtn"),
     zoomResetBtn: document.getElementById("zoomResetBtn"),
@@ -89,6 +97,7 @@
     rightSheet: document.getElementById("rightSheet"),
     canvasLeft: document.getElementById("canvasLeft"),
     canvasRight: document.getElementById("canvasRight"),
+    scrollStack: document.getElementById("scrollStack"),
     prevPageBtn: document.getElementById("prevPageBtn"),
     nextPageBtn: document.getElementById("nextPageBtn"),
     pageSlider: document.getElementById("pageSlider"),
@@ -109,6 +118,15 @@
     }, 2000);
   }
 
+  function resolveLayoutMode() {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const isLandscapeOrWide = w >= WIDE_MIN_WIDTH || (w > h && w >= LANDSCAPE_MIN_WIDTH);
+    if (state.viewModeOverride === "scroll") return "scroll";
+    if (state.viewModeOverride === "spread" && w >= LANDSCAPE_MIN_WIDTH) return "spread";
+    return isLandscapeOrWide ? "spread" : "scroll";
+  }
+
   function loadPersistedState() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
@@ -116,9 +134,6 @@
       const saved = JSON.parse(raw);
       if (saved.theme && ["light", "gray", "dark"].includes(saved.theme)) {
         state.theme = saved.theme;
-      }
-      if (saved.viewMode && ["single", "spread"].includes(saved.viewMode)) {
-        state.viewMode = saved.viewMode;
       }
       if (saved.lastPage && typeof saved.lastPage === "object") {
         if (Number.isInteger(saved.lastPage.book) && saved.lastPage.book >= 1) {
@@ -148,7 +163,6 @@
         STORAGE_KEY,
         JSON.stringify({
           theme: state.theme,
-          viewMode: state.viewMode,
           lastPage: state.lastPage,
           bookmarks: state.bookmarks
         })
@@ -189,15 +203,8 @@
     persistState();
   }
 
-  function isSpreadActive() {
-    return state.viewMode === "spread" && window.innerWidth >= SPREAD_MIN_WIDTH;
-  }
-
   function getSpreadPages(targetPage) {
     const clamped = Math.min(Math.max(1, targetPage), state.totalPages);
-    if (!isSpreadActive()) {
-      return [clamped];
-    }
     if (clamped === 1) {
       return [1];
     }
@@ -239,14 +246,15 @@
   }
 
   function updateControlsUI() {
-    const pages = getSpreadPages(state.page);
+    const isScroll = state.activeMode === "scroll";
+    const pages = isScroll ? [state.page] : getSpreadPages(state.page);
     const first = pages[0];
     const last = pages[pages.length - 1];
 
     els.docBookBtn.setAttribute("aria-pressed", String(state.docId === "book"));
     els.docSolutionsBtn.setAttribute("aria-pressed", String(state.docId === "solutions"));
-    els.modeSingleBtn.setAttribute("aria-pressed", String(state.viewMode === "single"));
-    els.modeSpreadBtn.setAttribute("aria-pressed", String(state.viewMode === "spread"));
+    els.modeScrollBtn.setAttribute("aria-pressed", String(isScroll));
+    els.modeSpreadBtn.setAttribute("aria-pressed", String(!isScroll));
 
     els.zoomResetBtn.textContent = state.isFit ? "맞춤" : `${Math.round(state.zoom * 100)}%`;
 
@@ -259,6 +267,8 @@
     const pct = state.totalPages > 1 ? Math.round(((last - 1) / (state.totalPages - 1)) * 100) : 100;
     els.progressPercent.textContent = `${pct}%`;
 
+    els.prevPageBtn.hidden = isScroll;
+    els.nextPageBtn.hidden = isScroll;
     els.prevPageBtn.disabled = first <= 1;
     els.nextPageBtn.disabled = last >= state.totalPages;
 
@@ -373,10 +383,10 @@
     const idx = list.indexOf(state.page);
     if (idx >= 0) {
       list.splice(idx, 1);
-      showToast(`${state.page}쪽 책갈피를 해제했습니다.`);
+      showToast(`${state.page}쪽 책갈피 해제`);
     } else {
       list.push(state.page);
-      showToast(`${state.page}쪽을 책갈피에 저장했습니다.`);
+      showToast(`${state.page}쪽 책갈피 저장`);
     }
     persistState();
     renderBookmarksList();
@@ -388,13 +398,34 @@
       try {
         task.cancel();
       } catch {
-        // Ignore already finished task
+        // Ignore finished task
       }
     }
     state.renderTasks = [];
+
+    for (const entry of state.scrollRendered.values()) {
+      if (entry.task) {
+        try {
+          entry.task.cancel();
+        } catch {
+          // Ignore
+        }
+      }
+    }
+    state.scrollRendered.clear();
   }
 
-  async function renderSingleCanvas(pageNum, canvas, scale) {
+  function teardownScrollMode() {
+    if (state.scrollObserver) {
+      state.scrollObserver.disconnect();
+      state.scrollObserver = null;
+    }
+    els.scrollStack.innerHTML = "";
+    els.scrollStack.hidden = true;
+    els.viewport.classList.remove("is-scroll-mode");
+  }
+
+  async function renderCanvasPage(pageNum, canvas, scale) {
     const pdfPage = await state.pdfDoc.getPage(pageNum);
     const viewport = pdfPage.getViewport({ scale });
     const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
@@ -408,13 +439,13 @@
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     const task = pdfPage.render({ canvasContext: ctx, viewport });
-    state.renderTasks.push(task);
-    await task.promise;
+    return { task, viewport };
   }
 
-  async function renderCurrentView() {
+  async function renderSpreadView() {
     if (!state.pdfDoc) return;
 
+    teardownScrollMode();
     const seq = ++state.renderSeq;
     cancelPendingRenders();
 
@@ -426,8 +457,8 @@
       if (seq !== state.renderSeq) return;
 
       const baseVp = firstPdfPage.getViewport({ scale: 1 });
-      const padX = window.innerWidth >= 768 ? 140 : 24;
-      const padY = window.innerWidth >= 768 ? 40 : 24;
+      const padX = window.innerWidth >= 768 ? 132 : 24;
+      const padY = window.innerWidth >= 768 ? 36 : 24;
       const availW = Math.max(240, els.viewport.clientWidth - padX);
       const availH = Math.max(240, els.viewport.clientHeight - padY);
 
@@ -442,32 +473,177 @@
       els.errorBanner.hidden = true;
 
       if (spreadMode) {
-        await Promise.all([
-          renderSingleCanvas(pages[0], els.canvasLeft, effectiveScale),
-          renderSingleCanvas(pages[1], els.canvasRight, effectiveScale)
+        const [r1, r2] = await Promise.all([
+          renderCanvasPage(pages[0], els.canvasLeft, effectiveScale),
+          renderCanvasPage(pages[1], els.canvasRight, effectiveScale)
         ]);
+        state.renderTasks.push(r1.task, r2.task);
+        await Promise.all([r1.task.promise, r2.task.promise]);
       } else {
-        await renderSingleCanvas(pages[0], els.canvasLeft, effectiveScale);
+        const r1 = await renderCanvasPage(pages[0], els.canvasLeft, effectiveScale);
+        state.renderTasks.push(r1.task);
+        await r1.task.promise;
       }
 
       if (seq !== state.renderSeq) return;
 
-      // Pre-warm next page in PDF.js internal cache
       const nextPrefetch = pages[pages.length - 1] + 1;
       if (nextPrefetch <= state.totalPages) {
         state.pdfDoc.getPage(nextPrefetch).catch(() => {});
       }
     } catch (err) {
-      if (err && err.name === "RenderingCancelledException") {
-        return;
-      }
+      if (err && err.name === "RenderingCancelledException") return;
       if (seq === state.renderSeq) {
         showError("페이지를 렌더링하는 중 오류가 발생했습니다.");
       }
     }
   }
 
+  function getScrollScale() {
+    const padX = window.innerWidth >= 768 ? 48 : 20;
+    const availW = Math.max(260, Math.min(els.viewport.clientWidth - padX, 860));
+    const fitScale = availW / state.basePageWidth;
+    return state.isFit ? fitScale : fitScale * state.zoom;
+  }
+
+  async function renderScrollSlot(slot, pageNum, scale, seq) {
+    const existing = state.scrollRendered.get(pageNum);
+    if (existing && existing.scale === scale && existing.done) return;
+
+    let canvas = slot.querySelector("canvas");
+    if (!canvas) {
+      canvas = document.createElement("canvas");
+      canvas.className = "page-canvas";
+      slot.insertBefore(canvas, slot.firstChild);
+    }
+
+    const record = { scale, done: false, task: null };
+    state.scrollRendered.set(pageNum, record);
+
+    try {
+      const { task } = await renderCanvasPage(pageNum, canvas, scale);
+      if (seq !== state.renderSeq) {
+        task.cancel();
+        return;
+      }
+      record.task = task;
+      await task.promise;
+      record.done = true;
+      record.task = null;
+    } catch (err) {
+      if (!err || err.name !== "RenderingCancelledException") {
+        state.scrollRendered.delete(pageNum);
+      }
+    }
+  }
+
+  function pruneFarScrollSlots(centerPage) {
+    for (const [p, entry] of state.scrollRendered.entries()) {
+      if (Math.abs(p - centerPage) > 10) {
+        if (entry.task) {
+          try {
+            entry.task.cancel();
+          } catch {
+            // Ignore
+          }
+        }
+        const slot = els.scrollStack.querySelector(`[data-page="${p}"]`);
+        if (slot) {
+          const c = slot.querySelector("canvas");
+          if (c) {
+            c.width = 0;
+            c.height = 0;
+            c.remove();
+          }
+        }
+        state.scrollRendered.delete(p);
+      }
+    }
+  }
+
+  function scrollToSlot(pageNum, instant = true) {
+    const slot = els.scrollStack.querySelector(`[data-page="${pageNum}"]`);
+    if (!slot) return;
+    state.isProgrammaticScroll = true;
+    const top = slot.offsetTop - 10;
+    els.viewport.scrollTo({ top: Math.max(0, top), behavior: instant ? "auto" : "smooth" });
+    setTimeout(() => {
+      state.isProgrammaticScroll = false;
+    }, instant ? 60 : 350);
+  }
+
+  function buildScrollView() {
+    if (!state.pdfDoc) return;
+
+    const seq = ++state.renderSeq;
+    cancelPendingRenders();
+    teardownScrollMode();
+
+    els.bookSpread.hidden = true;
+    els.loadingBanner.hidden = true;
+    els.errorBanner.hidden = true;
+    els.viewport.classList.add("is-scroll-mode");
+    els.scrollStack.hidden = false;
+
+    const scale = getScrollScale();
+    const slotW = Math.floor(state.basePageWidth * scale);
+    const slotH = Math.floor(state.basePageHeight * scale);
+
+    const frag = document.createDocumentFragment();
+    for (let p = 1; p <= state.totalPages; p++) {
+      const slot = document.createElement("div");
+      slot.className = "scroll-page-slot";
+      slot.dataset.page = String(p);
+      slot.style.width = `${slotW}px`;
+      slot.style.height = `${slotH}px`;
+
+      const num = document.createElement("span");
+      num.className = "scroll-page-num";
+      num.textContent = String(p);
+      slot.appendChild(num);
+
+      frag.appendChild(slot);
+    }
+    els.scrollStack.appendChild(frag);
+
+    state.scrollObserver = new IntersectionObserver(
+      (entries) => {
+        if (seq !== state.renderSeq) return;
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            const p = Number(entry.target.dataset.page);
+            renderScrollSlot(entry.target, p, scale, seq);
+          }
+        }
+      },
+      {
+        root: els.viewport,
+        rootMargin: "900px 0px"
+      }
+    );
+
+    const slots = els.scrollStack.querySelectorAll(".scroll-page-slot");
+    slots.forEach((slot) => state.scrollObserver.observe(slot));
+
+    scrollToSlot(state.page, true);
+    const targetSlot = els.scrollStack.querySelector(`[data-page="${state.page}"]`);
+    if (targetSlot) {
+      renderScrollSlot(targetSlot, state.page, scale, seq);
+    }
+  }
+
+  function renderCurrentView() {
+    state.activeMode = resolveLayoutMode();
+    updateControlsUI();
+    if (state.activeMode === "scroll") {
+      buildScrollView();
+    } else {
+      renderSpreadView();
+    }
+  }
+
   function showLoading(message) {
+    teardownScrollMode();
     els.loadingText.textContent = message;
     els.loadingBanner.hidden = false;
     els.errorBanner.hidden = true;
@@ -475,6 +651,7 @@
   }
 
   function showError(message) {
+    teardownScrollMode();
     els.errorText.textContent = message;
     els.errorBanner.hidden = false;
     els.loadingBanner.hidden = true;
@@ -502,10 +679,14 @@
     if (state.pdfCache.has(docId)) {
       state.pdfDoc = state.pdfCache.get(docId);
       state.totalPages = state.pdfDoc.numPages;
+      const firstPage = await state.pdfDoc.getPage(1);
+      const vp = firstPage.getViewport({ scale: 1 });
+      state.basePageWidth = vp.width;
+      state.basePageHeight = vp.height;
+      state.basePageRatio = vp.height / vp.width;
       state.page = Math.min(Math.max(1, targetPage || state.lastPage[docId] || 1), state.totalPages);
-      updateControlsUI();
       persistState();
-      await renderCurrentView();
+      renderCurrentView();
       return;
     }
 
@@ -531,26 +712,39 @@
 
       state.pdfDoc = pdf;
       state.totalPages = pdf.numPages;
+      const firstPage = await pdf.getPage(1);
+      const vp = firstPage.getViewport({ scale: 1 });
+      state.basePageWidth = vp.width;
+      state.basePageHeight = vp.height;
+      state.basePageRatio = vp.height / vp.width;
       state.page = Math.min(Math.max(1, targetPage || state.lastPage[docId] || 1), state.totalPages);
-      updateControlsUI();
       persistState();
-      await renderCurrentView();
+      renderCurrentView();
     } catch {
-      showError("PDF 문서를 불러오지 못했습니다. 아래 버튼으로 다시 시도하거나 원본 PDF를 직접 열어 주세요.");
+      showError("PDF 문서를 불러오지 못했습니다. 다시 시도하거나 원본 PDF를 직접 열어 주세요.");
     }
   }
 
   function goToPage(pageNum) {
     const clamped = Math.min(Math.max(1, pageNum), state.totalPages);
-    if (clamped === state.page && !els.bookSpread.hidden) return;
     state.page = clamped;
-    els.viewport.scrollTo({ top: 0, left: 0 });
     updateControlsUI();
     persistState();
-    renderCurrentView();
+
+    if (state.activeMode === "scroll") {
+      scrollToSlot(clamped, true);
+      pruneFarScrollSlots(clamped);
+    } else {
+      els.viewport.scrollTo({ top: 0, left: 0 });
+      renderSpreadView();
+    }
   }
 
   function nextPage() {
+    if (state.activeMode === "scroll") {
+      goToPage(state.page + 1);
+      return;
+    }
     const pages = getSpreadPages(state.page);
     const next = pages[pages.length - 1] + 1;
     if (next <= state.totalPages) {
@@ -559,6 +753,10 @@
   }
 
   function prevPage() {
+    if (state.activeMode === "scroll") {
+      goToPage(state.page - 1);
+      return;
+    }
     const pages = getSpreadPages(state.page);
     const prev = pages[0] - 1;
     if (prev >= 1) {
@@ -569,14 +767,11 @@
   function setZoom(nextZoom, fit = false) {
     state.isFit = fit;
     state.zoom = fit ? 1 : Math.min(2.2, Math.max(0.6, Number(nextZoom.toFixed(2))));
-    updateControlsUI();
     renderCurrentView();
   }
 
   function setViewMode(mode) {
-    state.viewMode = mode;
-    persistState();
-    updateControlsUI();
+    state.viewModeOverride = mode;
     renderCurrentView();
   }
 
@@ -591,9 +786,7 @@
 
     if (tab === "toc") {
       const activeItem = els.tocList.querySelector(".toc-item.is-active");
-      if (activeItem) {
-        activeItem.scrollIntoView({ block: "center" });
-      }
+      if (activeItem) activeItem.scrollIntoView({ block: "center" });
     } else if (tab === "search") {
       setTimeout(() => els.searchInput.focus(), 160);
     }
@@ -647,7 +840,7 @@
     state.searchAbort = token;
 
     els.searchResults.innerHTML = "";
-    els.searchStatus.textContent = "문서 전체를 검색하는 중입니다...";
+    els.searchStatus.textContent = "문서 전체를 검색하는 중...";
 
     const needle = query.toLowerCase();
     let matchCount = 0;
@@ -656,7 +849,7 @@
       if (token.aborted) return;
 
       if (p % 15 === 0 || p === state.totalPages) {
-        els.searchStatus.textContent = `검색 중... (${p} / ${state.totalPages}쪽, ${matchCount}건 일치)`;
+        els.searchStatus.textContent = `검색 중... (${p} / ${state.totalPages}쪽, ${matchCount}건)`;
       }
 
       try {
@@ -700,13 +893,49 @@
           }
         }
       } catch {
-        // Continue scanning remaining pages
+        // Continue scanning
       }
     }
 
     if (!token.aborted) {
       els.searchStatus.textContent =
         matchCount > 0 ? `총 ${matchCount}쪽에서 "${query}" 일치 항목을 찾았습니다.` : `"${query}"와 일치하는 내용이 없습니다.`;
+    }
+  }
+
+  function syncPageFromScroll() {
+    if (state.activeMode !== "scroll" || state.isProgrammaticScroll) return;
+    const slots = els.scrollStack.children;
+    if (!slots.length) return;
+
+    const vpMid = els.viewport.scrollTop + els.viewport.clientHeight * 0.35;
+    let low = 0;
+    let high = slots.length - 1;
+    let found = 1;
+
+    while (low <= high) {
+      const mid = (low + high) >> 1;
+      const slot = slots[mid];
+      const top = slot.offsetTop;
+      const bottom = top + slot.offsetHeight;
+      if (vpMid < top) {
+        high = mid - 1;
+      } else if (vpMid > bottom) {
+        low = mid + 1;
+      } else {
+        found = mid + 1;
+        break;
+      }
+    }
+    if (low > high) {
+      found = Math.min(slots.length, Math.max(1, high + 1));
+    }
+
+    if (found !== state.page) {
+      state.page = found;
+      updateControlsUI();
+      persistState();
+      pruneFarScrollSlots(found);
     }
   }
 
@@ -729,7 +958,7 @@
       if (state.docId !== "solutions") loadDocument("solutions", state.lastPage.solutions);
     });
 
-    els.modeSingleBtn.addEventListener("click", () => setViewMode("single"));
+    els.modeScrollBtn.addEventListener("click", () => setViewMode("scroll"));
     els.modeSpreadBtn.addEventListener("click", () => setViewMode("spread"));
 
     els.zoomOutBtn.addEventListener("click", () => setZoom(state.zoom - 0.15, false));
@@ -773,8 +1002,7 @@
     els.nextPageBtn.addEventListener("click", nextPage);
 
     els.pageSlider.addEventListener("input", (e) => {
-      const val = Number(e.target.value);
-      els.pageInput.value = String(val);
+      els.pageInput.value = String(Number(e.target.value));
     });
     els.pageSlider.addEventListener("change", (e) => {
       goToPage(Number(e.target.value));
@@ -799,7 +1027,20 @@
       loadDocument(state.docId, state.page);
     });
 
-    // Keyboard shortcuts
+    let scrollRaf = null;
+    els.viewport.addEventListener(
+      "scroll",
+      () => {
+        if (state.activeMode !== "scroll") return;
+        if (scrollRaf) return;
+        scrollRaf = requestAnimationFrame(() => {
+          scrollRaf = null;
+          syncPageFromScroll();
+        });
+      },
+      { passive: true }
+    );
+
     document.addEventListener("keydown", (e) => {
       const tag = document.activeElement?.tagName;
       const isTyping = tag === "INPUT" || tag === "TEXTAREA";
@@ -812,17 +1053,26 @@
 
       if (isTyping) return;
 
-      if (e.key === "ArrowRight" || e.key === "PageDown") {
-        e.preventDefault();
-        nextPage();
-      } else if (e.key === "ArrowLeft" || e.key === "PageUp") {
-        e.preventDefault();
-        prevPage();
-      } else if (e.key === " ") {
-        e.preventDefault();
-        if (e.shiftKey) prevPage();
-        else nextPage();
-      } else if (e.key === "Home") {
+      if (state.activeMode === "spread") {
+        if (e.key === "ArrowRight" || e.key === "PageDown") {
+          e.preventDefault();
+          nextPage();
+          return;
+        }
+        if (e.key === "ArrowLeft" || e.key === "PageUp") {
+          e.preventDefault();
+          prevPage();
+          return;
+        }
+        if (e.key === " ") {
+          e.preventDefault();
+          if (e.shiftKey) prevPage();
+          else nextPage();
+          return;
+        }
+      }
+
+      if (e.key === "Home") {
         e.preventDefault();
         goToPage(1);
       } else if (e.key === "End") {
@@ -853,38 +1103,10 @@
       }
     });
 
-    // Touch swipe navigation on mobile (when fitted)
-    let touchStartX = 0;
-    let touchStartY = 0;
-    els.viewport.addEventListener(
-      "touchstart",
-      (e) => {
-        if (e.touches.length !== 1) return;
-        touchStartX = e.touches[0].clientX;
-        touchStartY = e.touches[0].clientY;
-      },
-      { passive: true }
-    );
-    els.viewport.addEventListener(
-      "touchend",
-      (e) => {
-        if (!state.isFit || e.changedTouches.length !== 1) return;
-        const dx = e.changedTouches[0].clientX - touchStartX;
-        const dy = e.changedTouches[0].clientY - touchStartY;
-        if (Math.abs(dx) > 56 && Math.abs(dx) > Math.abs(dy) * 1.4) {
-          if (dx < 0) nextPage();
-          else prevPage();
-        }
-      },
-      { passive: true }
-    );
-
-    // Resize debounce
     let resizeTimer = null;
     window.addEventListener("resize", () => {
       clearTimeout(resizeTimer);
       resizeTimer = setTimeout(() => {
-        updateControlsUI();
         renderCurrentView();
       }, 150);
     });
@@ -914,14 +1136,14 @@
         state.toc = await resp.json();
       }
     } catch {
-      // Proceed even if toc.json fails
+      // Proceed without TOC
     }
 
     bindEvents();
 
     const fromHash = parseHash();
     const initialDoc = fromHash ? fromHash.docId : "book";
-    const initialPage = fromHash ? fromHash.page : state.lastPage[initialDoc] || 1;
+    const initialPage = fromHash ? fromHash.page : state.lastPage[initialDoc] || (initialDoc === "book" ? 3 : 1);
     await loadDocument(initialDoc, initialPage);
   }
 
