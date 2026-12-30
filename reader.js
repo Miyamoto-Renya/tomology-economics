@@ -32,7 +32,7 @@
     isFit: true,
     toc: { book: [], solutions: [] },
     bookmarks: { book: [], solutions: [] },
-    lastPage: { book: 1, solutions: 1 },
+    lastPage: { book: 3, solutions: 1 },
     pdfDoc: null,
     pdfCache: new Map(),
     renderTasks: [],
