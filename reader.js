@@ -27,7 +27,7 @@
     page: 1,
     totalPages: DOCS.book.defaultTotal,
     viewMode: "single", // "single" | "spread"
-    theme: "paper", // "paper" | "sepia" | "night"
+    theme: "light", // "light" | "gray" | "dark"
     zoom: 1, // 1 = fit to viewport
     isFit: true,
     toc: { book: [], solutions: [] },
@@ -114,7 +114,7 @@
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return;
       const saved = JSON.parse(raw);
-      if (saved.theme && ["paper", "sepia", "night"].includes(saved.theme)) {
+      if (saved.theme && ["light", "gray", "dark"].includes(saved.theme)) {
         state.theme = saved.theme;
       }
       if (saved.viewMode && ["single", "spread"].includes(saved.viewMode)) {
@@ -180,7 +180,7 @@
     if (metaTheme) {
       metaTheme.setAttribute(
         "content",
-        theme === "night" ? "#161514" : theme === "sepia" ? "#ece0cb" : "#f6f2ea"
+        theme === "dark" ? "#131518" : theme === "gray" ? "#e4e7eb" : "#f5f6f7"
       );
     }
     els.themeChips.forEach((chip) => {
